@@ -1,2 +1,8 @@
-./*/*.lock
-./*/target/
+# Rust build files
+target/
+
+# Ignore build directories in all subdirectories
+**/target/
+
+# Rust generated files
+*.rs.bk

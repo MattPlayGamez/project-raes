@@ -1,16 +1,73 @@
 #![windows_subsystem = "windows"]
 
-
 use anyhow::{anyhow, Result};
-use serde::{Deserialize, Serialize};
 use std::{
     env,
-    fs,
-    io,
-    path::{Path, PathBuf},
+    fs::{self, OpenOptions},
+    io::Write,
+    path::PathBuf,
     process::Command,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
+// ==========================================
+// LOGGING (disabled when `--features release` is active)
+// ==========================================
+
+#[cfg(not(feature = "release"))]
+fn log_path() -> PathBuf {
+    env::temp_dir().join("project-raes-installer.log")
+}
+
+#[cfg(not(feature = "release"))]
+fn timestamp_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+#[cfg(not(feature = "release"))]
+fn write_log(level: &str, message: &str) {
+    let line = format!("[{}] [{}] {}\n", timestamp_secs(), level, message);
+
+    if let Ok(mut file) = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log_path())
+    {
+        let _ = file.write_all(line.as_bytes());
+    }
+}
+
+#[cfg(not(feature = "release"))]
+fn delete_log_file() {
+    let path = log_path();
+    if path.exists() {
+        let _ = fs::remove_file(path);
+    }
+}
+
+macro_rules! log_info {
+    ($($arg:tt)*) => {{
+        #[cfg(not(feature = "release"))]
+        write_log("INFO", &format!($($arg)*));
+    }};
+}
+
+macro_rules! log_warn {
+    ($($arg:tt)*) => {{
+        #[cfg(not(feature = "release"))]
+        write_log("WARN", &format!($($arg)*));
+    }};
+}
+
+macro_rules! log_error {
+    ($($arg:tt)*) => {{
+        #[cfg(not(feature = "release"))]
+        write_log("ERROR", &format!($($arg)*));
+    }};
+}
 
 // ==========================================
 // INSTALLER
@@ -22,8 +79,7 @@ const DOWNLOAD_URL: &str =
 const MANUAL: &[u8] = include_bytes!("../video.mp4");
 
 async fn install() -> Result<()> {
-
-    println!("[1/5] Starting installer...");
+    log_info!("[1/5] Starting installer...");
 
     // Get Windows Startup directory
     let appdata = env::var("APPDATA")?;
@@ -35,25 +91,22 @@ async fn install() -> Result<()> {
         .join("Programs")
         .join("Startup");
 
-    println!("[INFO] Startup directory: {}", startup.display());
+    log_info!("Startup directory: {}", startup.display());
 
     fs::create_dir_all(&startup)?;
 
-    println!("[OK] Startup directory ready.");
+    log_info!("Startup directory ready.");
 
     // Download executable
-    println!("[2/5] Downloading updateManager.exe...");
+    log_info!("[2/5] Downloading updateManager.exe...");
 
     let client = reqwest::Client::builder()
         .user_agent("Project-RAES-Installer")
         .build()?;
 
-    let response = client
-        .get(DOWNLOAD_URL)
-        .send()
-        .await?;
+    let response = client.get(DOWNLOAD_URL).send().await?;
 
-    println!("[INFO] HTTP status: {}", response.status());
+    log_info!("HTTP status: {}", response.status());
 
     if !response.status().is_success() {
         return Err(anyhow!(
@@ -64,14 +117,14 @@ async fn install() -> Result<()> {
 
     let bytes = response.bytes().await?;
 
-    println!("[INFO] Downloaded {} bytes.", bytes.len());
+    log_info!("Downloaded {} bytes.", bytes.len());
 
     if bytes.len() < 1024 {
         return Err(anyhow!("Downloaded executable is too small."));
     }
 
     // Install executable
-    println!("[3/5] Installing updateManager.exe...");
+    log_info!("[3/5] Installing updateManager.exe...");
 
     let destination = startup.join("updateManager.exe");
     let temporary = startup.join("updateManager.exe.tmp");
@@ -80,32 +133,32 @@ async fn install() -> Result<()> {
 
     // Replace existing installation
     if destination.exists() {
+        log_warn!("Existing executable found at {}. Removing...", destination.display());
         fs::remove_file(&destination)?;
     }
 
     fs::rename(&temporary, &destination)?;
 
-    println!("[OK] Installed at: {}", destination.display());
+    log_info!("Installed at: {}", destination.display());
 
     // Extract MP4 video
-    println!("[4/5] Extracting Labo 6.mp4...");
+    log_info!("[4/5] Extracting Labo 6.mp4...");
 
     let manual_path = env::temp_dir().join("Labo 6.mp4");
 
     fs::write(&manual_path, MANUAL)?;
 
-    println!("[OK] Video extracted: {}", manual_path.display());
+    log_info!("Video extracted: {}", manual_path.display());
 
     // Open video
-    println!("[5/5] Opening video...");
+    log_info!("[5/5] Opening video...");
 
     Command::new("explorer.exe")
         .arg(&manual_path)
         .spawn()?;
 
-    println!("[OK] Video opening command launched.");
-
-    println!("[SUCCESS] Installation completed!");
+    log_info!("Video opening command launched.");
+    log_info!("Installation completed!");
 
     Ok(())
 }
@@ -116,14 +169,18 @@ async fn install() -> Result<()> {
 
 #[tokio::main]
 async fn main() {
-    // Run installer
+    #[cfg(not(feature = "release"))]
+    log_info!(
+        "=== Installer session started (log file: {}) ===",
+        log_path().display()
+    );
+
     match install().await {
-        Ok(_) => println!("\nInstallation successful."),
-        Err(error) => eprintln!("\n[ERROR] {}", error),
+        Ok(_) => log_info!("Installation successful."),
+        Err(error) => log_error!("{}", error),
     }
 
-    println!("\nPress Enter to exit...");
+    log_info!("=== Installer session finished ===");
 
-    let mut input = String::new();
-    let _ = io::stdin().read_line(&mut input);
+    delete_log_file();
 }
